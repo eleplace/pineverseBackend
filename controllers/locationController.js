@@ -2301,15 +2301,39 @@ export const getLocationById = async (req, res) => {
         .status(404)
         .json({ success: false, message: "Location not found" });
     }
-    res.status(200).json({ success: true, data: location });
+
+    const locationData = location.toObject();
+    const databaseBids = await Bid.find({ jobId: String(location._id) })
+      .select("quotation status submittedAt activeStatus recipientId recipientDetails.phone")
+      .lean();
+    const sourceBids = databaseBids.length ? databaseBids : (locationData.bids || []);
+    const customerBid =
+      sourceBids.find((bid) => String(bid.recipientId || "") === String(location.userId) && bid.recipientDetails?.phone) ||
+      sourceBids.find((bid) => bid.recipientDetails?.phone);
+    const quotationList = sourceBids
+      .filter((bid) => bid.quotation !== undefined && bid.quotation !== null)
+      .map(({ quotation, status, submittedAt, activeStatus }) => ({
+        quotation,
+        status: status || activeStatus || "",
+        submittedAt: submittedAt || null,
+      }));
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        ...locationData,
+        customerPhone: locationData.customerPhone || customerBid?.recipientDetails?.phone || "",
+        customerEmail: locationData.customerEmail || "",
+        quotationList,
+        bidCount: sourceBids.length,
+      },
+    });
   } catch (error) {
-    res
-      .status(500)
-      .json({
-        success: false,
-        message: "Error fetching location",
-        error: error.message,
-      });
+    return res.status(500).json({
+      success: false,
+      message: "Error fetching location",
+      error: error.message,
+    });
   }
 };
 
