@@ -1756,6 +1756,10 @@ export const createLocation = async (req, res) => {
       userId,
       name,
       image,
+      customerPhone,
+      customerEmail,
+      phone,
+      email,
       pickup,
       drop,
       jobDetails,
@@ -1790,6 +1794,8 @@ export const createLocation = async (req, res) => {
       userId,
       name: name || "",
       image: image || "",
+      customerPhone: String(customerPhone || phone || "").trim(),
+      customerEmail: String(customerEmail || email || "").trim().toLowerCase(),
       jobName: jobName || "",
       publishType: publishType || "marketplace",
 
@@ -2221,6 +2227,8 @@ export const getLocations = async (req, res) => {
 
         return {
           ...loc._doc,
+          customerPhone: loc.customerPhone || "",
+          customerEmail: loc.customerEmail || "",
           bidCount,
           bidUserIds, // 👈 यह नई field add हुई
         };

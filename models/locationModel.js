@@ -214,6 +214,8 @@ const locationSchema = new mongoose.Schema({
   userId: { type: String, required: true },
   image: { type: String },
   name: { type: String },
+  customerPhone: { type: String, default: "" },
+  customerEmail: { type: String, default: "" },
 
   pickup: {
     location: { type: String },
