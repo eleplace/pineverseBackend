@@ -27,10 +27,15 @@ import Payment from "./routes/PaymentRoute.js";
 import UserSubscriptionRoutes from "./routes/UserSubscriptionRoutes.js";
 import UserRoleRoute from "./routes/UserRoleRoute.js";
 import { sendNotificationToUsers } from "./services/pushNotificationService.js";
-import { verifyFirebaseCredentials } from "./utils/firebase.js";
+// import { verifyFirebaseCredentials } from "./utils/firebase.js";
+import admin, {
+  verifyFirebaseCredentials,
+  getFirebaseInfo,
+} from "./utils/firebase.js";
 import UsersPlan from "./routes/subscriptionPlanRoutes.js";
 import AdvancePaymentRoute from "./routes/AdvancePaymentRoute.js";
 import RazorpayRoutes from "./routes/RazorpayRoutes.js";
+import invoiceRoutes, { legacyInvoiceRoutes } from "./routes/invoiceRoutes.js";
 
 const app = express();
 const server = http.createServer(app);
@@ -168,6 +173,9 @@ app.use("/api", fcmTokenRoutes);
 app.use("/api", notificationroute);
 app.use("/api", AdvancePaymentRoute);
 app.use("/api/razorpay", RazorpayRoutes);
+app.use("/api/invoices", invoiceRoutes);
+// Keep this alias for already-installed app builds using the previous path.
+app.use("/sendInvoiceMessage", legacyInvoiceRoutes);
 
 // ========== Mongoose Message Schema (with caption & activeStatus & negotiateAmount) ==========
 const attachmentSchema = new mongoose.Schema(
@@ -177,6 +185,8 @@ const attachmentSchema = new mongoose.Schema(
     mime: String,
     size: Number,
     caption: { type: String, default: "" },
+    kind: { type: String, default: "" },
+    paymentId: { type: String, default: "" },
   },
   { _id: false },
 );
@@ -1916,6 +1926,48 @@ app.post("/api/test-push-notification", async (req, res) => {
 });
 
 // ========== HEALTH CHECK ENDPOINT ==========
+// app.get("/api/health", async (req, res) => {
+//   try {
+//     const health = {
+//       status: "ok",
+//       timestamp: new Date().toISOString(),
+//       services: {
+//         database: "checking...",
+//         firebase: "checking...",
+//         socketio: "ok",
+//       },
+//     };
+
+//     // Check database
+//     try {
+//       const User = mongoose.model("User");
+//       await User.findOne().lean();
+//       health.services.database = "✅ connected";
+//     } catch (e) {
+//       health.services.database = `❌ ${e.message}`;
+//     }
+
+//     // Check Firebase
+//     try {
+//       await admin.app().options.credential.getAccessToken();
+//       health.services.firebase = "✅ credentials valid";
+//     } catch (e) {
+//       health.services.firebase = `❌ ${e.message}`;
+//     }
+
+//     // Check Socket.io
+//     health.services.socketio = req.app.get("io")
+//       ? "✅ attached"
+//       : "❌ not attached";
+
+//     res.json(health);
+//   } catch (err) {
+//     res.status(500).json({ status: "error", message: err.message });
+//   }
+// });
+
+
+
 app.get("/api/health", async (req, res) => {
   try {
     const health = {
@@ -1924,25 +1976,28 @@ app.get("/api/health", async (req, res) => {
       services: {
         database: "checking...",
         firebase: "checking...",
-        socketio: "ok",
+        socketio: "checking...",
       },
     };
 
-    // Check database
-    try {
-      const User = mongoose.model("User");
-      await User.findOne().lean();
-      health.services.database = "✅ connected";
-    } catch (e) {
-      health.services.database = `❌ ${e.message}`;
-    }
+    // Check MongoDB
+    health.services.database =
+      mongoose.connection.readyState === 1
+        ? "✅ connected"
+        : "❌ disconnected";
 
     // Check Firebase
     try {
-      await admin.app().options.credential.getAccessToken();
-      health.services.firebase = "✅ credentials valid";
-    } catch (e) {
-      health.services.firebase = `❌ ${e.message}`;
+      const token = await admin
+        .app()
+        .options.credential.getAccessToken();
+
+      health.services.firebase = token?.access_token
+        ? "✅ credentials valid"
+        : "❌ token generation failed";
+
+    } catch (error) {
+      health.services.firebase = "❌ invalid credentials";
     }
 
     // Check Socket.io
@@ -1951,42 +2006,64 @@ app.get("/api/health", async (req, res) => {
       : "❌ not attached";
 
     res.json(health);
-  } catch (err) {
-    res.status(500).json({ status: "error", message: err.message });
+
+  } catch (error) {
+    res.status(500).json({
+      status: "error",
+      message: "Health check failed",
+    });
   }
 });
+
 
 // ========== FIREBASE DIAGNOSTIC ENDPOINT ==========
+// app.get("/api/firebase-info", (req, res) => {
+//   try {
+//     const projectId = process.env.FIREBASE_PROJECT_ID;
+//     const clientEmail = process.env.FIREBASE_CLIENT_EMAIL;
+
+//     res.json({
+//       status: "ok",
+//       firebase: {
+//         projectId,
+//         clientEmail,
+//         hasPrivateKey: !!process.env.FIREBASE_PRIVATE_KEY,
+//         message: "These are the Firebase credentials the server is using",
+//       },
+//       instructions: {
+//         problem:
+//           "SenderId mismatch - client and server use different Firebase projects",
+//         solution: [
+//           "1. Go to Firebase Console → Project Settings",
+//           "2. Copy Project ID from this endpoint (shown above)",
+//           "3. Ensure client app's google-services.json has SAME Project ID",
+//           "4. Rebuild/reinstall client app",
+//           "5. Clear app data and re-register FCM token",
+//           "6. Try sending notification again",
+//         ],
+//       },
+//     });
+//   } catch (err) {
+//     res.status(500).json({ status: "error", message: err.message });
+//   }
+// });
+
+
 app.get("/api/firebase-info", (req, res) => {
   try {
-    const projectId = process.env.FIREBASE_PROJECT_ID;
-    const clientEmail = process.env.FIREBASE_CLIENT_EMAIL;
-
     res.json({
       status: "ok",
-      firebase: {
-        projectId,
-        clientEmail,
-        hasPrivateKey: !!process.env.FIREBASE_PRIVATE_KEY,
-        message: "These are the Firebase credentials the server is using",
-      },
-      instructions: {
-        problem:
-          "SenderId mismatch - client and server use different Firebase projects",
-        solution: [
-          "1. Go to Firebase Console → Project Settings",
-          "2. Copy Project ID from this endpoint (shown above)",
-          "3. Ensure client app's google-services.json has SAME Project ID",
-          "4. Rebuild/reinstall client app",
-          "5. Clear app data and re-register FCM token",
-          "6. Try sending notification again",
-        ],
-      },
+      firebase: getFirebaseInfo(),
+      message: "Firebase credentials loaded from .env",
     });
-  } catch (err) {
-    res.status(500).json({ status: "error", message: err.message });
+  } catch (error) {
+    res.status(500).json({
+      status: "error",
+      message: "Firebase information unavailable",
+    });
   }
 });
+
 
 // ========== CLEAR ALL FCM TOKENS (FOR RESET) ==========
 app.delete("/api/fcm-token/clear-all/admin", async (req, res) => {
@@ -2008,6 +2085,6 @@ app.delete("/api/fcm-token/clear-all/admin", async (req, res) => {
 
 // ========== START SERVER ==========
 const PORT = 5000;
-server.listen(PORT, "0.0.0.0", () => {
+server.listen(PORT, () => {
   console.log(`🚀 Server running at http://localhost:${PORT}`);
 });

@@ -124,54 +124,166 @@
 
 
 
+// import admin from "firebase-admin";
+// import fs from "fs";
+// import path from "path";
+// import { fileURLToPath } from "url";
+
+// const __filename = fileURLToPath(import.meta.url);
+// const __dirname = path.dirname(__filename);
+
+// // Load Firebase Service Account
+// const serviceAccount = JSON.parse(
+//   fs.readFileSync(
+//     path.join(__dirname, "../services/firebase-service-account.json"),
+//     "utf8"
+//   )
+// );
+
+// // Initialize Firebase Admin
+// if (!admin.apps.length) {
+//   admin.initializeApp({
+//     credential: admin.credential.cert(serviceAccount),
+//   });
+
+//   console.log("====================================");
+//   console.log("✅ Firebase Admin Initialized");
+//   console.log("📱 Project ID :", serviceAccount.project_id);
+//   console.log("📧 Client Email :", serviceAccount.client_email);
+//   console.log("====================================");
+// }
+
+// // Verify Firebase Credentials
+// export async function verifyFirebaseCredentials() {
+//   try {
+//     const token = await admin.app().options.credential.getAccessToken();
+
+//     console.log("====================================");
+//     console.log("✅ Firebase Admin credentials OK");
+//     console.log(
+//       "🔑 Access Token:",
+//       token?.access_token ? "Generated Successfully" : "Failed"
+//     );
+//     console.log("====================================");
+//   } catch (error) {
+//     console.error("====================================");
+//     console.error("❌ Firebase Admin credentials INVALID");
+//     console.error(error);
+//     console.error("====================================");
+//     throw error;
+//   }
+// }
+
+// export default admin;
+
+
+
+
+
+import "../loadEnv.js";
 import admin from "firebase-admin";
-import fs from "fs";
-import path from "path";
-import { fileURLToPath } from "url";
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
+// ===========================================
+// LOAD FIREBASE CREDENTIALS FROM .ENV
+// ===========================================
 
-// Load Firebase Service Account
-const serviceAccount = JSON.parse(
-  fs.readFileSync(
-    path.join(__dirname, "../services/firebase-service-account.json"),
-    "utf8"
-  )
-);
+const serviceAccount = {
+  projectId: process.env.FIREBASE_PROJECT_ID?.trim(),
 
-// Initialize Firebase Admin
+  clientEmail: process.env.FIREBASE_CLIENT_EMAIL?.trim(),
+
+  privateKey: process.env.FIREBASE_PRIVATE_KEY
+    ?.trim()
+    .replace(/\\n/g, "\n"),
+};
+
+// ===========================================
+// VALIDATE ENVIRONMENT VARIABLES
+// ===========================================
+
+if (
+  !serviceAccount.projectId ||
+  !serviceAccount.clientEmail ||
+  !serviceAccount.privateKey
+) {
+  throw new Error(
+    "❌ Missing Firebase credentials in .env file"
+  );
+}
+
+// ===========================================
+// INITIALIZE FIREBASE ADMIN
+// ===========================================
+
 if (!admin.apps.length) {
   admin.initializeApp({
     credential: admin.credential.cert(serviceAccount),
+    projectId: serviceAccount.projectId,
   });
 
   console.log("====================================");
   console.log("✅ Firebase Admin Initialized");
-  console.log("📱 Project ID :", serviceAccount.project_id);
-  console.log("📧 Client Email :", serviceAccount.client_email);
+  console.log("✅ Credential Source: .env");
+  console.log("📱 Project ID:", serviceAccount.projectId);
+  console.log("📧 Client Email:", serviceAccount.clientEmail);
   console.log("====================================");
 }
 
-// Verify Firebase Credentials
+// ===========================================
+// VERIFY FIREBASE CREDENTIALS
+// ===========================================
+
 export async function verifyFirebaseCredentials() {
   try {
-    const token = await admin.app().options.credential.getAccessToken();
+    const token = await admin
+      .app()
+      .options.credential.getAccessToken();
+
+    if (!token?.access_token) {
+      throw new Error("Access token generation failed");
+    }
 
     console.log("====================================");
     console.log("✅ Firebase Admin credentials OK");
-    console.log(
-      "🔑 Access Token:",
-      token?.access_token ? "Generated Successfully" : "Failed"
-    );
+    console.log("✅ Access Token Generated Successfully");
+    console.log("✅ Push Notifications Authentication Ready");
     console.log("====================================");
+
+    return true;
+
   } catch (error) {
     console.error("====================================");
     console.error("❌ Firebase Admin credentials INVALID");
-    console.error(error);
+
+    console.error(
+      "Reason:",
+      error?.response?.data?.error_description ||
+        error.message
+    );
+
+    console.error(
+      "Please check FIREBASE_PROJECT_ID, " +
+      "FIREBASE_CLIENT_EMAIL and FIREBASE_PRIVATE_KEY in .env"
+    );
+
     console.error("====================================");
-    throw error;
+
+    throw new Error(
+      "Firebase credentials verification failed"
+    );
   }
+}
+
+// ===========================================
+// FIREBASE INFORMATION
+// ===========================================
+
+export function getFirebaseInfo() {
+  return {
+    projectId: serviceAccount.projectId,
+    hasPrivateKey: Boolean(serviceAccount.privateKey),
+    credentialSource: "Environment Variables",
+  };
 }
 
 export default admin;

@@ -2,6 +2,7 @@ import express from "express";
 import {
   createLocation,
   getLocations,
+  getMarketplaceLocations,
   getLocationById,
   updateLocation,
   deleteLocation,
@@ -23,6 +24,8 @@ const router = express.Router();
 router.post("/createLocation", createLocation);
 
 router.get("/getLocations", getLocations);
+
+router.get("/getMarketplaceLocations", getMarketplaceLocations);
 
 router.get("/getAllJobs", getAllJobs);
 

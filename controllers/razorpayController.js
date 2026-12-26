@@ -1,15 +1,31 @@
 import crypto from "node:crypto";
 import Razorpay from "razorpay";
 
-const getRazorpayClient = () => {
-  const { RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET } = process.env;
-  if (!RAZORPAY_KEY_ID || !RAZORPAY_KEY_SECRET) {
-    const error = new Error("Razorpay is not configured.");
+export const getRazorpayConfig = () => {
+  const mode = String(process.env.PAYMENT_MODE || "test").trim().toLowerCase();
+  if (mode !== "test" && mode !== "live") {
+    const error = new Error("PAYMENT_MODE must be either test or live.");
     error.statusCode = 500;
-    error.code = "RAZORPAY_CONFIG_MISSING";
+    error.code = "RAZORPAY_CONFIG_INVALID";
     throw error;
   }
-  return new Razorpay({ key_id: RAZORPAY_KEY_ID, key_secret: RAZORPAY_KEY_SECRET });
+  const prefix = mode === "test" ? "RAZORPAY_TEST" : "RAZORPAY_LIVE";
+  const keyId = process.env[`${prefix}_KEY_ID`];
+  const keySecret = process.env[`${prefix}_KEY_SECRET`];
+  const expectedKeyPrefix = mode === "test" ? "rzp_test_" : "rzp_live_";
+  if (!keyId || !keySecret || !keyId.startsWith(expectedKeyPrefix)) {
+    const error = new Error(`Razorpay ${mode} credentials are not configured safely.`);
+    error.statusCode = 503;
+    error.code = "RAZORPAY_CONFIG_MISSING";
+    error.mode = mode;
+    throw error;
+  }
+  return { mode, keyId, keySecret };
+};
+
+export const getRazorpayClient = () => {
+  const { keyId, keySecret } = getRazorpayConfig();
+  return new Razorpay({ key_id: keyId, key_secret: keySecret });
 };
 
 export const createRazorpayOrder = async (req, res) => {
@@ -36,11 +52,13 @@ export const createRazorpayOrder = async (req, res) => {
       currency,
       receipt: receipt || `pineverse_${Date.now()}`,
     });
+    const config = getRazorpayConfig();
     return res.status(200).json({
       order_id: order.id,
       amount: order.amount,
       currency: order.currency,
-      key_id: process.env.RAZORPAY_KEY_ID,
+      key_id: config.keyId,
+      mode: config.mode,
     });
   } catch (error) {
     const statusCode = error?.statusCode || error?.status;
@@ -56,8 +74,10 @@ export const createRazorpayOrder = async (req, res) => {
     });
 
     if (providerCode === "RAZORPAY_CONFIG_MISSING") {
-      return res.status(500).json({
-        error: "Razorpay server keys are missing. Configure RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET on the backend host.",
+      return res.status(503).json({
+        error: error?.mode === "live"
+          ? "Live mode is active, but its live key pair is missing. Configure RAZORPAY_LIVE_KEY_ID and RAZORPAY_LIVE_KEY_SECRET on the backend host."
+          : "Demo test mode is active, but test keys are missing. Add RAZORPAY_TEST_KEY_ID and RAZORPAY_TEST_KEY_SECRET to the backend .env file, then restart the backend. Real live keys cannot be used for demo payments.",
       });
     }
     if (statusCode === 401) {
@@ -93,10 +113,7 @@ export const verifyRazorpayPayment = async (req, res) => {
   }
 
   try {
-    const { RAZORPAY_KEY_SECRET } = process.env;
-    if (!RAZORPAY_KEY_SECRET) {
-      return res.status(500).json({ error: "Razorpay is not configured." });
-    }
+    const { keySecret: RAZORPAY_KEY_SECRET } = getRazorpayConfig();
     const expected = crypto
       .createHmac("sha256", RAZORPAY_KEY_SECRET)
       .update(`${orderId}|${paymentId}`)

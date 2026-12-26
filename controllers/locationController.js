@@ -2250,6 +2250,166 @@ export const getLocations = async (req, res) => {
   }
 };
 
+const emptyServiceRequestExpression = (field) => {
+  const path = `$${field}`;
+  const fieldType = { $type: path };
+
+  return {
+    $or: [
+      { $eq: [{ $ifNull: [path, null] }, null] },
+      { $eq: [path, ""] },
+      {
+        $and: [
+          { $isArray: path },
+          {
+            $eq: [
+              { $size: { $cond: [{ $isArray: path }, path, []] } },
+              0,
+            ],
+          },
+        ],
+      },
+      {
+        $and: [
+          { $eq: [fieldType, "object"] },
+          {
+            $eq: [
+              {
+                $size: {
+                  $cond: [
+                    { $eq: [fieldType, "object"] },
+                    { $objectToArray: path },
+                    [],
+                  ],
+                },
+              },
+              0,
+            ],
+          },
+        ],
+      },
+    ],
+  };
+};
+
+// Marketplace page and total use the same eligibility filters so the badge
+// always describes the exact result set being paginated.
+export const getMarketplaceLocations = async (req, res) => {
+  try {
+    const userId = String(req.query.userId || "").trim();
+    const requestedPage = Number.parseInt(req.query.page, 10) || 1;
+    const requestedLimit = Number.parseInt(req.query.limit, 10) || 5;
+    const page = Math.max(1, requestedPage);
+    const limit = Math.min(50, Math.max(1, requestedLimit));
+    const skip = (page - 1) * limit;
+    const pincodes = String(req.query.pincodes || "")
+      .split(",")
+      .map((value) => value.trim())
+      .filter(Boolean);
+
+    const rawStatus = {
+      $ifNull: [
+        "$jobDetails.status",
+        { $ifNull: ["$ActiveUserStatus", { $ifNull: ["$status", ""] }] },
+      ],
+    };
+    const normalizedStatus = {
+      $replaceAll: {
+        input: {
+          $replaceAll: {
+            input: {
+              $toLower: {
+                $convert: { input: rawStatus, to: "string", onError: "", onNull: "" },
+              },
+            },
+            find: " ",
+            replacement: "_",
+          },
+        },
+        find: "-",
+        replacement: "_",
+      },
+    };
+
+    const filter = {
+      ...(userId
+        ? { userId: { $ne: userId }, RejectJobsId: { $nin: [userId] } }
+        : {}),
+      $expr: {
+        $and: [
+          { $ne: [normalizedStatus, ""] },
+          { $not: [{ $in: [normalizedStatus, ["in_progress", "inprogress"]] }] },
+          emptyServiceRequestExpression("Servicerequestid"),
+          emptyServiceRequestExpression("serviceRequestId"),
+          emptyServiceRequestExpression("serviceRequestID"),
+        ],
+      },
+    };
+
+    if (pincodes.length) {
+      filter.$or = [
+        { "pickup.pincode": { $in: pincodes } },
+        { "drop.pincode": { $in: pincodes } },
+      ];
+    }
+
+    if (userId) {
+      const bidderJobIds = await Bid.distinct("jobId", { bidderId: userId });
+      if (bidderJobIds.length) {
+        filter.$expr.$and.push({
+          $not: [{ $in: [{ $toString: "$_id" }, bidderJobIds.map(String)] }],
+        });
+      }
+    }
+
+    const [total, locations] = await Promise.all([
+      Location.countDocuments(filter),
+      Location.find(filter)
+        .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(limit)
+        .lean(),
+    ]);
+
+    const jobIds = locations.map((location) => String(location._id));
+    const bids = jobIds.length
+      ? await Bid.find({ jobId: { $in: jobIds } })
+          .select("jobId bidderId")
+          .lean()
+      : [];
+    const bidsByJob = new Map();
+    for (const bid of bids) {
+      const key = String(bid.jobId);
+      const current = bidsByJob.get(key) || new Set();
+      if (bid.bidderId) current.add(String(bid.bidderId));
+      bidsByJob.set(key, current);
+    }
+
+    const data = locations.map((location) => {
+      const bidUserIds = [...(bidsByJob.get(String(location._id)) || [])];
+      return {
+        ...location,
+        customerPhone: location.customerPhone || "",
+        customerEmail: location.customerEmail || "",
+        bidCount: bidUserIds.length,
+        bidUserIds,
+      };
+    });
+
+    return res.status(200).json({
+      success: true,
+      count: data.length,
+      total,
+      page,
+      limit,
+      totalPages: Math.ceil(total / limit),
+      data,
+    });
+  } catch (error) {
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
 export const getAllJobs = async (req, res) => {
   try {
     const locations = await Location.find().sort({ createdAt: -1 });
