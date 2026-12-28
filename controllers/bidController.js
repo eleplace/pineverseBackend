@@ -1974,6 +1974,50 @@ export const getAllBids = async (req, res) => {
   }
 };
 
+
+
+// bid for crm
+export const getAllBidsForCRM = async (req, res) => {
+  try {
+    // Fetch every bid without removing expired bids
+    const allBids = await Bid.find({})
+      .sort({ createdAt: -1 })
+      .lean();
+
+    const bids = allBids.map((bid) => {
+      const isExpired = !isBidValid(bid);
+
+      return {
+        ...bid,
+        isExpired,
+        expiryStatus: isExpired ? "Expired" : "Active",
+      };
+    });
+
+    const expiredCount = bids.filter(
+      (bid) => bid.isExpired
+    ).length;
+
+    return res.status(200).json({
+      success: true,
+      message: "All CRM bids fetched successfully",
+      count: bids.length,
+      activeCount: bids.length - expiredCount,
+      expiredCount,
+      includeExpired: true,
+      bids,
+    });
+
+  } catch (error) {
+    console.error("Error fetching CRM bids:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Unable to fetch CRM bids",
+    });
+  }
+};
+
 // 🟢 Get expired bids specifically
 export const getExpiredBids = async (req, res) => {
   try {

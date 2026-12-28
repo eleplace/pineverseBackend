@@ -12,7 +12,8 @@ import {
     deleteBid,
     updatePaymentFields,
     getPaymentFields,
-    getVendorBidHistory
+    getVendorBidHistory,
+    getAllBidsForCRM
 } from "../controllers/bidController.js";
 
 const router = express.Router();
@@ -29,7 +30,7 @@ router.get("/my-bids", getBidsForUser);
 router.get("/getBidsByRecipient", getBidsByRecipient);
 
 router.get("/getAllBids", getAllBids);
-
+router.get("/getAllBidsForCRM", getAllBidsForCRM    );
 // Update bid status (accept/reject)
 router.put("/:bidId/status", updateBidStatus);
 
